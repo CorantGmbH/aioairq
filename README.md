@@ -42,6 +42,19 @@ asyncio.run(main())
 > your router assigns to the device (often `<id>_air-q` without `.local`) via
 > your router's admin UI or `nslookup <id>_air-q <router-ip>`.
 
+## SPS30 particle counts
+
+For an SPS30, the default normalized `get_latest_data()` response exposes
+`cnt0_3`, `cnt0_5`, `cnt1` and `cnt2_5` in particles per 100 mL, from the
+indicated lower threshold up to 10 µm. The SPS30 does not provide equivalent
+counts above 5 or 10 µm, and the library does not estimate them. A difference
+between two cumulative counts has no device-provided uncertainty.
+
+Plantower counts and particulate mass values are unchanged. To read the original
+cumulative SPS30 counts in particles/cm³, keep the original keys with
+`get_latest_data(return_original_keys=True)` or read `get("data")` or
+`get("average")` directly.
+
 ## Download historical data
 
 The air-Q stores measurement data on its SD card. You can browse and download this data:

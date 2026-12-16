@@ -175,3 +175,16 @@ Once done, you may leave the virtual environment
 ```sh
 deactivate
 ```
+
+## Publishing to PyPI
+
+Create and publish a GitHub release with a `v` tag that matches the version in
+`aioairq/__init__.py`. The [Publish to PyPI workflow](.github/workflows/publish.yml)
+builds the wheel and source distribution from that tag and checks both
+package versions before uploading with PyPI Trusted Publishing.
+
+Configure the Trusted Publisher on the existing `aioairq` PyPI project with
+owner `CorantGmbH`, repository `aioairq`, workflow `publish.yml` and environment
+`pypi`. The GitHub environment allows `v*` tags and the `main` branch. For an
+existing GitHub release that has yet to reach PyPI, run **Publish to PyPI**
+from `main` and enter its release tag. The manual run builds from that tag.

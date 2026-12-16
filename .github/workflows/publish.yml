@@ -1,0 +1,104 @@
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Tag of an already-published GitHub release (for example v0.7.0)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: pypi-${{ github.event.release.tag_name || inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+    steps:
+      - name: Verify published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$RELEASE_TAG" != v* ]]; then
+            echo "Expected a release tag starting with v." >&2
+            exit 1
+          fi
+          draft=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')
+          if [[ "$draft" != false ]]; then
+            echo "Publish the GitHub release before uploading it to PyPI." >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Build wheel and source distribution
+        run: |
+          python -m pip install build
+          python -m build
+
+      - name: Verify distribution versions
+        run: |
+          python - <<'PY'
+          import os
+          import tarfile
+          import zipfile
+          from email.parser import BytesParser
+          from pathlib import Path
+
+          expected = os.environ["RELEASE_TAG"][1:]
+          wheel, = Path("dist").glob("*.whl")
+          sdist, = Path("dist").glob("*.tar.gz")
+
+          with zipfile.ZipFile(wheel) as archive:
+              path, = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+              wheel_metadata = archive.read(path)
+
+          with tarfile.open(sdist) as archive:
+              path, = (name for name in archive.getnames() if name.count("/") == 1 and name.endswith("/PKG-INFO"))
+              with archive.extractfile(path) as metadata:
+                  sdist_metadata = metadata.read()
+
+          for package, metadata in [(wheel, wheel_metadata), (sdist, sdist_metadata)]:
+              version = BytesParser().parsebytes(metadata)["Version"]
+              if version != expected:
+                  raise SystemExit(f"{package.name}: expected version {expected!r}, got {version!r}")
+              print(f"Validated {package.name} against release {expected}")
+          PY
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

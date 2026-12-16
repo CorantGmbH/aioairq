@@ -53,9 +53,12 @@ between two cumulative counts is returned as a scalar even with
 total, `cnt0_3` retains it in particles per 100 mL. By default negative
 cumulative values and negative differences are clipped to zero.
 
-After upgrading, existing SPS30 time series may show a step where the
-normalized keys change units and size ranges. Interpret earlier samples
-using the units and ranges in effect when they were recorded.
+The normalized SPS30 response no longer includes `cnt4` or `cnt10`.
+Consumers of those keys can still read the cumulative device values as
+`cnt4_SPS30` and `cnt10_SPS30` using the original-key options below.
+Existing SPS30 time series may show a step at upgrade where the normalized
+keys change units and size ranges. Interpret earlier samples using the units
+and ranges in effect when they were recorded.
 
 Plantower counts and particulate mass values are unchanged. To read the original
 cumulative SPS30 counts in particles/cm³, keep the original keys with

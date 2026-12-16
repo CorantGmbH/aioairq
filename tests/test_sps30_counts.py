@@ -47,7 +47,7 @@ async def test_sps30_normalized_vs_original_counts(monkeypatch, return_average):
         ),
         ({"cnt0_5_SPS30": 12}, {}),
         ({"cnt10_SPS30": 0, "cnt0_5_SPS30": 0}, {"cnt0_3": 0, "cnt0_5": 0}),
-        ({"cnt10_SPS30": 12, "cnt0_5_SPS30": 14}, {"cnt0_3": 1200}),
+        ({"cnt10_SPS30": 12, "cnt0_5_SPS30": 14}, {"cnt0_3": 1200, "cnt0_5": 0}),
         (
             {"cnt10_SPS30": 12, "cnt0_5_SPS30": 8, "cnt0_5": 1500},
             {"cnt0_3": 1200, "cnt0_5": 1500},
@@ -63,3 +63,37 @@ async def test_sps30_missing_invalid_and_legacy_counts(monkeypatch, payload, exp
     airq = AirQ("192.0.2.1", "test", None)
     monkeypatch.setattr(airq, "get", AsyncMock(return_value=payload))
     assert await airq.get_latest_data(return_uncertainties=True) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "clipped", "unclipped"),
+    [
+        (
+            {"cnt10_SPS30": 12.25, "cnt2_5_SPS30": 12.5},
+            {"cnt0_3": 1225, "cnt2_5": 0},
+            {"cnt0_3": 1225, "cnt2_5": -25},
+        ),
+        (
+            {"cnt10_SPS30": [-0.25, 0.5], "cnt1_SPS30": 0.25},
+            {"cnt0_3": [0, 50], "cnt1": 0},
+            {"cnt0_3": [-25, 50], "cnt1": -50},
+        ),
+        (
+            {"cnt10_SPS30": 0.25, "cnt0_5_SPS30": -0.25},
+            {"cnt0_3": 25, "cnt0_5": 25},
+            {"cnt0_3": 25, "cnt0_5": 50},
+        ),
+    ],
+)
+async def test_sps30_negative_clipping(monkeypatch, payload, clipped, unclipped):
+    airq = AirQ("192.0.2.1", "test", None)
+    monkeypatch.setattr(airq, "get", AsyncMock(return_value=payload))
+
+    assert await airq.get_latest_data(return_uncertainties=True) == clipped
+    assert await airq.get_latest_data(
+        clip_negative_values=False, return_uncertainties=True
+    ) == unclipped
+    assert await airq.get_latest_data(
+        clip_negative_values=False, return_uncertainties=True, return_original_keys=True
+    ) == payload

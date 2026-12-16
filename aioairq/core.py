@@ -5,6 +5,7 @@ import logging
 import zlib
 import re
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Any, List, Literal, TypedDict, get_args
 
 import aiohttp
@@ -358,11 +359,21 @@ class AirQ:
             matter values under two different set of keys: `pm{1,2_5,10}` and `pm{1,2_5,10}_SPS30`.
             By default, this method strips the `_SPS30` suffix to offer a more homogineous
             structure of the returned dict.
+            This also converts SPS30 particle counts to legacy thresholds
+            above 0.3, 0.5, 1 and 2.5 µm, up to 10 µm, per 100 mL. Counts above
+            5 or 10 µm cannot be derived. Differences have no device-provided
+            uncertainty. With clipping enabled, negative cumulative readings and
+            negative differences are clipped to 0. With original keys the SPS30
+            counts stay cumulative, in particles/cm³.
         """
 
         route = "average" if return_average else "data"
         _LOGGER.debug("Fetching from %s", route)
         data = await self.get(route)
+        if not return_original_keys:
+            data = self._normalize_sps30_counts(
+                data, clip_negative_values=clip_negative_values
+            )
         if clip_negative_values:
             _LOGGER.debug("Clippig negative values")
             data = self.clip_negative_values(data)
@@ -374,6 +385,49 @@ class AirQ:
         if _LOGGER.isEnabledFor(logging.DEBUG):
             self._compare_to_previous(data)
         return data
+
+    @staticmethod
+    def _normalize_sps30_counts(data: dict, *, clip_negative_values: bool) -> dict:
+        """Replace cumulative SPS30 counts with bounded legacy-style thresholds."""
+        sps30_keys = {
+            "cnt0_5_SPS30",
+            "cnt1_SPS30",
+            "cnt2_5_SPS30",
+            "cnt4_SPS30",
+            "cnt10_SPS30",
+        }
+        if sps30_keys.isdisjoint(data):
+            return data
+        result = {key: value for key, value in data.items() if key not in sps30_keys}
+
+        def concentration(value):
+            if isinstance(value, (list, tuple)):
+                value = value[0] if value else None
+            if type(value) in (int, float) and isfinite(value):
+                return value
+            return None
+
+        def cumulative_count(reading):
+            value = concentration(reading)
+            if value is not None and clip_negative_values:
+                return max(0, value)
+            return value
+
+        total_reading = data.get("cnt10_SPS30")
+        total = cumulative_count(total_reading)
+        if total is None:
+            return result
+        total_per_100_ml: float | list[float] = total * 100
+        if isinstance(total_reading, (list, tuple)) and len(total_reading) == 2:
+            uncertainty = concentration(total_reading[1])
+            if uncertainty is not None and uncertainty >= 0:
+                total_per_100_ml = [total_per_100_ml, uncertainty * 100]
+        result.setdefault("cnt0_3", total_per_100_ml)
+        for key in ("cnt0_5", "cnt1", "cnt2_5"):
+            lower = cumulative_count(data.get(f"{key}_SPS30"))
+            if lower is not None:
+                result.setdefault(key, (total - lower) * 100)
+        return result
 
     def _compare_to_previous(self, data: dict) -> None:
         if self._previous_data:

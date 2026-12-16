@@ -1,0 +1,80 @@
+name: Claude PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: claude-pr-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  claude-review:
+    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Collect existing review comments
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: >-
+          gh api "repos/$REPO/pulls/$PR/comments" --paginate
+          --jq '.[] | {path, line, original_line, id, in_reply_to_id, body}' > existing_review_comments.jsonl
+
+      - name: Claude Code Review
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            Review this pull request thoroughly.
+
+            Focus on:
+            - bugs and incorrect behavior
+            - regressions
+            - edge cases
+            - security vulnerabilities
+            - concurrency and resource-management problems
+            - unnecessary complexity
+            - maintainability
+            - missing error handling
+
+            Examine the changes in the context of the surrounding code.
+
+            Only report issues that are actionable and reasonably likely
+            to be real problems. Avoid stylistic nitpicks.
+
+            This review runs again on every push. The inline comments that
+            already exist on this pull request are in
+            `existing_review_comments.jsonl`, one JSON object per line. `line`
+            is null once a comment is outdated, `original_line` keeps the line
+            it was written for; `in_reply_to_id` points to the `id` of the
+            comment a reply belongs to, so replies group into threads. Read it
+            first and do not post a finding that is already raised there.
+
+            Post new findings as inline review comments on the relevant lines
+            where possible. Finish with one short summary comment on the pull
+            request via `gh pr comment ${{ github.event.pull_request.number }} --edit-last --create-if-none`, also
+            when there are no findings, so that each push updates the same
+            summary instead of adding another one. Pass the summary as a
+            single-quoted `--body '...'` argument (single quotes, so that
+            backticks and `$` stay literal; do not use `'` inside the text):
+            no heredoc, command substitution or pipe, those are not allowed.
+          claude_args: |
+            --max-turns 60
+            --model opus
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
